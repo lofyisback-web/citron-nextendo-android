@@ -88,6 +88,9 @@ func (r *Ranked) JoinQueue(uid int64) error {
 		return errNo("usuario desconocido")
 	}
 	if u.Banned() {
+		if u.BanReason != "" {
+			return errNo("Estás baneado de ranked: " + u.BanReason)
+		}
 		return errNo("Estás suspendido de ranked (3 strikes). Habla con el equipo de Prinova.")
 	}
 	if r.activeMatchLocked(uid) != nil {

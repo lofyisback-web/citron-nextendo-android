@@ -207,6 +207,17 @@
   .ev a{color:var(--c1)}
   .chip.disputa{background:rgba(255,160,42,.15);color:var(--gold)}
   button:disabled{opacity:.5;cursor:not-allowed}
+
+  .ued{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:4px 0 8px}
+  .ef{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0}
+  .ef label{width:70px;color:var(--mut);font-size:13px}
+  .ef input{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:6px 8px;font-size:14px}
+  .ef input[type=number]{width:100px}
+  .ef input[type=text]{flex:1;min-width:160px}
+  .ef button{border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:13px}
+  .ef button.danger{background:rgba(242,70,46,.2);border-color:var(--hot)}
+  .ef .sv{min-width:20px;text-align:center}
+  .lrow{font-size:13px;padding:5px 0;border-bottom:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -426,6 +437,8 @@
     <h3>Jugadores (solo admins)</h3>
     <input id="userFilter" class="filter" placeholder="Buscar por nombre o Discord…">
     <div id="userList"></div>
+    <h3 style="margin-top:22px">Registro de cambios del equipo</h3>
+    <div id="adminLog"></div>
   </div>
 </section>
 
@@ -566,7 +579,9 @@ function renderHome(){
   var tot=me.wins+me.losses;$("me-wr").textContent=tot?Math.round(me.wins/tot*100)+"%":"—";
   var sb=$("strikeBox"),st=me.strikes||0;
   sb.classList.toggle("on",st>0);
-  sb.innerHTML=S.banned?"⛔ <b>Suspendido de ranked</b> (3 strikes por reportar resultados falsos). Habla con el equipo de Prinova."
+  sb.classList.toggle("on",st>0||!!S.banned);
+  sb.innerHTML=S.ban_reason?"⛔ <b>Baneado de ranked.</b> Motivo: "+esc(S.ban_reason)+". Habla con el equipo de Prinova."
+    :S.banned?"⛔ <b>Suspendido de ranked</b> (3 strikes por reportar resultados falsos). Habla con el equipo de Prinova."
     :"⚠️ Strikes: <b>"+st+"/"+S.max_strikes+"</b> — el equipo te pilló reportando un resultado falso. Con "+S.max_strikes+" quedas fuera de ranked.";
   $("searchBtn").disabled=!!S.banned;
   // disputas
@@ -738,7 +753,7 @@ $("dBack").addEventListener("click",function(){dispOpen=null;render();});
 var MOD={open:[],closed:[]},USERS=[];
 function loadMod(){
   api("/api/mod/disputes").then(function(j){MOD=j;renderMod();}).catch(function(e){toast(e.message);});
-  if(S&&S.me.role==="admin")api("/api/admin/users").then(function(j){USERS=j.users||[];renderUsers();}).catch(function(){});
+  if(S&&S.me.role==="admin")api("/api/admin/users").then(function(j){USERS=j.users||[];LOGS=j.log||[];renderUsers();}).catch(function(){});
   show("adminWrap",S&&S.me.role==="admin");
 }
 function pname(p){return avatar(p)+'<b>'+esc(p.name)+'</b> <span class="fine">@'+esc(p.discord||"?")+' · '+p.elo+' pts'+(p.strikes?' · ⚠️'+p.strikes:'')+'</span>';}
@@ -787,21 +802,45 @@ $("modList").addEventListener("click",function(e){
   var c=b.closest(".modc");
   act("/api/mod/resolve",{id:c.dataset.id,winner:b.dataset.w,sanction:c.querySelector(".sx").checked}).then(function(j){if(j){toast("Disputa resuelta",true);loadMod();}});
 });
+var LOGS=[],openUser=null;
 function renderUsers(){
   var f=($("userFilter").value||"").toLowerCase();
   $("userList").innerHTML=USERS.filter(function(u){return !f||u.name.toLowerCase().indexOf(f)>=0||(u.discord||"").toLowerCase().indexOf(f)>=0;}).slice(0,100).map(function(u){
-    var role=u.role==="admin"?"👑 admin":u.role==="mod"?"🛡️ mod":"";
-    var b="";
-    if(u.role!=="admin")b+='<button data-u="'+u.id+'" data-a="'+(u.role==="mod"?"player":"mod")+'">'+(u.role==="mod"?"Quitar mod":"Hacer mod")+'</button>';
-    if(u.strikes)b+='<button data-u="'+u.id+'" data-a="strikes">Quitar strikes</button>';
-    return '<div class="urow">'+pname(u)+' <span class="fine">'+role+'</span><span class="ub">'+b+'</span></div>';
+    var tags=(u.role==="admin"?"👑 admin":u.role==="mod"?"🛡️ mod":"")+(u.ban?' <span style="color:var(--hot)">⛔ baneado</span>':"");
+    var h='<div class="urow" data-u="'+u.id+'">'+pname(u)+' <span class="fine">'+tags+'</span><span class="ub"><button data-a="edit">'+(openUser===u.id?"Cerrar":"Gestionar")+'</button></span></div>';
+    if(openUser===u.id){
+      var adm=u.role==="admin";
+      h+='<div class="ued" data-u="'+u.id+'">'+
+        '<div class="ef"><label>Puntos</label><input type="number" min="0" max="5000" class="e-elo" value="'+u.elo+'"><button data-a="elo">Guardar puntos</button></div>'+
+        '<div class="ef"><label>Strikes</label><button data-a="s-">−</button><b class="sv">'+(u.strikes||0)+'</b><button data-a="s+">+</button><span class="fine">con '+(S?S.max_strikes:3)+' no puede jugar ranked</span></div>'+
+        (adm?'':'<div class="ef"><label>Rol</label><button data-a="role">'+(u.role==="mod"?"Quitar moderador":"Hacer moderador")+'</button></div>')+
+        (adm?'':(u.ban?'<div class="ef"><label>Baneado</label><span class="fine">'+esc(u.ban)+'</span><button data-a="unban">Desbanear</button></div>'
+          :'<div class="ef"><label>Banear</label><input type="text" class="e-ban" maxlength="120" placeholder="Motivo (lo verá el jugador)"><button data-a="ban" class="danger">Banear</button></div>'))+
+      '</div>';
+    }
+    return h;
   }).join("");
+  $("adminLog").innerHTML=LOGS.length?LOGS.map(function(l){
+    return '<div class="lrow"><span class="fine">'+new Date(l.when).toLocaleString()+'</span> <b>'+esc(l.by)+'</b> → '+esc(l.target)+': '+esc(l.what)+'</div>';
+  }).join(""):'<div class="fine">Todavía no hay cambios.</div>';
 }
 $("userFilter").addEventListener("input",renderUsers);
 $("userList").addEventListener("click",function(e){
-  var b=e.target.closest("button[data-u]");if(!b)return;
-  var body={id:+b.dataset.u};
-  if(b.dataset.a==="strikes")body.resetstrikes=true;else body.role=b.dataset.a;
+  var b=e.target.closest("button[data-a]");if(!b)return;
+  var row=b.closest("[data-u]"),id=+row.dataset.u,u=USERS.filter(function(x){return x.id===id;})[0];if(!u)return;
+  var a=b.dataset.a,body={id:id};
+  if(a==="edit"){openUser=openUser===id?null:id;renderUsers();return;}
+  if(a==="elo"){body.elo=parseInt(row.querySelector(".e-elo").value,10);if(isNaN(body.elo)){toast("Pon un número");return;}}
+  if(a==="s-")body.strikes=Math.max(0,(u.strikes||0)-1);
+  if(a==="s+")body.strikes=(u.strikes||0)+1;
+  if(a==="role")body.role=u.role==="mod"?"player":"mod";
+  if(a==="unban")body.ban="";
+  if(a==="ban"){
+    var why=row.querySelector(".e-ban").value.trim();
+    if(!why){toast("Escribe el motivo del baneo");return;}
+    if(b.dataset.arm!=="1"){b.dataset.arm="1";b.textContent="¿Seguro? Pulsa otra vez";setTimeout(function(){b.dataset.arm="";b.textContent="Banear";},4000);return;}
+    body.ban=why;
+  }
   act("/api/admin/user",body).then(function(j){if(j){toast("Hecho",true);loadMod();}});
 });
 

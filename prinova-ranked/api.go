@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,12 +28,13 @@ type pubUser struct {
 	Discord string `json:"discord,omitempty"` // solo para el equipo
 	Strikes int    `json:"strikes,omitempty"`
 	Role    string `json:"role,omitempty"`
+	Ban     string `json:"ban,omitempty"`
 }
 
 func pub(u *User, private bool) pubUser {
 	p := pubUser{ID: u.ID, Name: u.Name, Avatar: u.Avatar, Elo: u.Elo, Wins: u.Wins, Losses: u.Losses}
 	if private {
-		p.Discord, p.Strikes, p.Role = u.DiscordName, u.Strikes, u.Role
+		p.Discord, p.Strikes, p.Role, p.Ban = u.DiscordName, u.Strikes, u.Role, u.BanReason
 	}
 	return p
 }
@@ -100,7 +102,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request, u *User) {
 	defer rk.mu.Unlock()
 	now := rk.now()
 	u.LastSeen = now
-	out := map[string]any{"me": pub(u, true), "banned": u.Banned(), "max_strikes": MaxStrikes, "now": now}
+	out := map[string]any{"me": pub(u, true), "banned": u.Banned(), "ban_reason": u.BanReason, "max_strikes": MaxStrikes, "now": now}
 	if q := rk.queue[u.ID]; q != nil {
 		q.LastPoll = now
 		wait := now.Sub(q.Joined)
@@ -150,7 +152,7 @@ func (a *App) apiLeaderboard(w http.ResponseWriter, r *http.Request) {
 	rk.mu.Lock()
 	var list []pubUser
 	for _, u := range rk.d.Users {
-		if u.Wins+u.Losses > 0 {
+		if u.Wins+u.Losses > 0 && u.BanReason == "" {
 			list = append(list, pub(u, false))
 		}
 	}
@@ -424,16 +426,34 @@ func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request, u *User) {
 	for _, x := range rk.d.Users {
 		list = append(list, pub(x, true))
 	}
+	n := len(rk.d.Log)
+	logs := make([]*LogEntry, 0, 50)
+	for i := n - 1; i >= 0 && len(logs) < 50; i-- {
+		logs = append(logs, rk.d.Log[i])
+	}
 	rk.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].Elo > list[j].Elo })
-	jsonOut(w, map[string]any{"users": list})
+	jsonOut(w, map[string]any{"users": list, "log": logs})
 }
 
+func (r *Ranked) logLocked(by *User, target *User, what string) {
+	r.d.Log = append(r.d.Log, &LogEntry{When: r.now(), By: by.Name + " (@" + by.DiscordName + ")",
+		Target: target.Name + " (@" + target.DiscordName + ")", What: what})
+	if len(r.d.Log) > 2000 {
+		r.d.Log = r.d.Log[len(r.d.Log)-2000:]
+	}
+	log.Printf("ADMIN: %s → %s: %s", by.Name, target.Name, what)
+}
+
+// Acciones de admin sobre un jugador. Solo se aplica lo que venga en la petición.
 func (a *App) apiAdminUser(w http.ResponseWriter, r *http.Request, u *User) {
 	var b struct {
 		ID           int64
 		Role         string
 		ResetStrikes bool
+		Strikes      *int
+		Elo          *int
+		Ban          *string // texto = banear con ese motivo; "" = desbanear
 	}
 	if readJSON(r, &b) != nil {
 		jsonErr(w, 400, "petición no válida")
@@ -447,6 +467,10 @@ func (a *App) apiAdminUser(w http.ResponseWriter, r *http.Request, u *User) {
 		jsonErr(w, 400, "Jugador no encontrado.")
 		return
 	}
+	if t.Role == "admin" && t.ID != u.ID && (b.Ban != nil || b.Role != "") {
+		jsonErr(w, 400, "A otro admin no se le puede banear ni cambiar el rol desde aquí (se cambia en el VPS).")
+		return
+	}
 	if b.Role != "" {
 		if b.Role != "player" && b.Role != "mod" {
 			jsonErr(w, 400, "Rol no válido.")
@@ -456,13 +480,59 @@ func (a *App) apiAdminUser(w http.ResponseWriter, r *http.Request, u *User) {
 			jsonErr(w, 400, "Los admins se cambian en el archivo de configuración del VPS.")
 			return
 		}
-		t.Role = b.Role
-		log.Printf("ADMIN: %q puso a %q como %s", u.Name, t.Name, b.Role)
+		if t.Role != b.Role {
+			t.Role = b.Role
+			rk.logLocked(u, t, "rol → "+b.Role)
+		}
 	}
 	if b.ResetStrikes {
-		t.Strikes = 0
-		log.Printf("ADMIN: %q quitó los strikes a %q", u.Name, t.Name)
+		z := 0
+		b.Strikes = &z
+	}
+	if b.Strikes != nil {
+		v := *b.Strikes
+		if v < 0 || v > 10 {
+			jsonErr(w, 400, "Los strikes van de 0 a 10.")
+			return
+		}
+		if v != t.Strikes {
+			rk.logLocked(u, t, "strikes "+itoa(t.Strikes)+" → "+itoa(v))
+			t.Strikes = v
+		}
+	}
+	if b.Elo != nil {
+		v := *b.Elo
+		if v < 0 || v > 5000 {
+			jsonErr(w, 400, "Los puntos van de 0 a 5000.")
+			return
+		}
+		if v != t.Elo {
+			rk.logLocked(u, t, "puntos "+itoa(t.Elo)+" → "+itoa(v))
+			t.Elo = v
+		}
+	}
+	if b.Ban != nil {
+		reason := []rune(strings.TrimSpace(strings.Map(func(c rune) rune {
+			if c < 32 || c == 127 {
+				return -1
+			}
+			return c
+		}, *b.Ban)))
+		if len(reason) > 120 {
+			reason = reason[:120]
+		}
+		if r := string(reason); r != t.BanReason {
+			if r == "" {
+				rk.logLocked(u, t, "desbaneado")
+			} else {
+				rk.logLocked(u, t, "baneado: "+r)
+				delete(rk.queue, t.ID)
+			}
+			t.BanReason = r
+		}
 	}
 	rk.dirty = true
 	jsonOut(w, map[string]bool{"ok": true})
 }
+
+func itoa(i int) string { return strconv.Itoa(i) }

@@ -22,14 +22,15 @@ type User struct {
 	Wins        int       `json:"wins"`
 	Losses      int       `json:"losses"`
 	Strikes     int       `json:"strikes"`
-	Role        string    `json:"role"` // player | mod | admin
+	Role        string    `json:"role"`                 // player | mod | admin
+	BanReason   string    `json:"ban_reason,omitempty"` // baneo manual (si no está vacío)
 	Created     time.Time `json:"created"`
 	LastSeen    time.Time `json:"last_seen"`
 }
 
 func (u *User) IsMod() bool   { return u.Role == "mod" || u.Role == "admin" }
 func (u *User) IsAdmin() bool { return u.Role == "admin" }
-func (u *User) Banned() bool  { return u.Strikes >= MaxStrikes }
+func (u *User) Banned() bool  { return u.Strikes >= MaxStrikes || u.BanReason != "" }
 
 // Estados de partida
 const (
@@ -89,6 +90,13 @@ type Appeal struct {
 	Created time.Time `json:"created"`
 }
 
+type LogEntry struct {
+	When   time.Time `json:"when"`
+	By     string    `json:"by"`
+	Target string    `json:"target"`
+	What   string    `json:"what"`
+}
+
 type Session struct {
 	UserID  int64     `json:"user_id"`
 	Expires time.Time `json:"expires"`
@@ -101,6 +109,7 @@ type Data struct {
 	Matches      map[string]*Match   `json:"matches"`
 	Appeals      []*Appeal           `json:"appeals"`
 	Sessions     map[string]*Session `json:"sessions"` // clave = sha256 del token
+	Log          []*LogEntry         `json:"log"`      // acciones del equipo
 }
 
 // ---------- almacén: un archivo JSON, escritura atómica ----------

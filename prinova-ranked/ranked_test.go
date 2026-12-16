@@ -51,6 +51,7 @@ func play(t *testing.T, r *Ranked, a, b int64) *Match {
 	if err := r.JoinQueue(b); err != nil {
 		t.Fatal(err)
 	}
+	r.queue[a].Joined = r.now().Add(-time.Second) // a entró primero → a es P1
 	r.Matchmake()
 	m := matchOf(r, a)
 	if m == nil || !m.Has(b) {
@@ -279,5 +280,22 @@ func TestCleanArena(t *testing.T) {
 		if _, ok := cleanArena(bad); ok {
 			t.Errorf("%q debería ser inválido", bad)
 		}
+	}
+}
+
+func TestAdminBanAndLog(t *testing.T) {
+	r, _, ids := setup(t, 1000, 1000)
+	u := r.d.Users[ids[0]]
+	u.BanReason = "trampas"
+	if err := r.JoinQueue(ids[0]); err == nil {
+		t.Fatal("baneado no puede jugar")
+	}
+	u.BanReason = ""
+	if err := r.JoinQueue(ids[0]); err != nil {
+		t.Fatal("desbaneado sí puede:", err)
+	}
+	r.logLocked(r.d.Users[ids[1]], u, "puntos 1000 → 1200")
+	if len(r.d.Log) != 1 {
+		t.Fatal("no registró")
 	}
 }

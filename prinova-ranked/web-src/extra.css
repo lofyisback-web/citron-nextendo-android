@@ -35,3 +35,14 @@
   .ev a{color:var(--c1)}
   .chip.disputa{background:rgba(255,160,42,.15);color:var(--gold)}
   button:disabled{opacity:.5;cursor:not-allowed}
+
+  .ued{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:4px 0 8px}
+  .ef{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0}
+  .ef label{width:70px;color:var(--mut);font-size:13px}
+  .ef input{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:6px 8px;font-size:14px}
+  .ef input[type=number]{width:100px}
+  .ef input[type=text]{flex:1;min-width:160px}
+  .ef button{border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:13px}
+  .ef button.danger{background:rgba(242,70,46,.2);border-color:var(--hot)}
+  .ef .sv{min-width:20px;text-align:center}
+  .lrow{font-size:13px;padding:5px 0;border-bottom:1px solid var(--line)}
