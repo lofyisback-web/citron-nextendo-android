@@ -37,6 +37,7 @@ const (
 type arena struct {
 	session      mm_types.MatchmakeSession
 	participants []uint64 // in join order; the first one is the original creator
+	autoMatch    bool     // true for Quickplay sessions (auto-matched, not shown in the arena list)
 }
 
 var (
@@ -55,6 +56,7 @@ func init() {
 	// ---------------- MatchmakeExtension (109)
 	add(protoMatchmakeExtension, 38, mmCreateMatchmakeSessionWithParam)
 	add(protoMatchmakeExtension, 39, mmJoinMatchmakeSessionWithParam)
+	add(protoMatchmakeExtension, 40, mmAutoMatchmakeWithParam) // Quickplay
 	add(protoMatchmakeExtension, 1, mmSetParticipation(false)) // CloseParticipation
 	add(protoMatchmakeExtension, 2, mmSetParticipation(true))  // OpenParticipation
 	add(protoMatchmakeExtension, 4, mmBrowseMatchmakeSession)
@@ -245,8 +247,15 @@ func mmCreateMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketI
 	}
 	pid := callerPID(packet)
 	leaveAllArenas(ep, pid, notif_constants.ParticipationEventsEndParticipation)
+	return createArena(ep, pid, param.SourceMatchmakeSession, param.AdditionalParticipants, string(param.JoinMessage), false)
+}
 
-	s := param.SourceMatchmakeSession.Copy().(mm_types.MatchmakeSession)
+// createArena builds a new gathering from a source session and returns its snapshot as the
+// RMC response. autoMatch marks it as a Quickplay session (poolable by method 40, hidden from
+// the Battle Arenas list). Shared by CreateMatchmakeSessionWithParam (38) and
+// AutoMatchmakeWithParam (40) so both paths behave identically.
+func createArena(ep *nex.PRUDPEndPoint, pid uint64, source mm_types.MatchmakeSession, additional types.List[types.PID], joinMsg string, autoMatch bool) ([]byte, uint32) {
+	s := source.Copy().(mm_types.MatchmakeSession)
 	gid := nextGID.Add(1)
 	s.ID = types.NewUInt32(gid)
 	s.OwnerPID = types.NewPID(pid)
@@ -270,18 +279,15 @@ func mmCreateMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketI
 	gir.Type = types.NewInt64(3)
 	s.MatchmakeParam.Params["@GIR"] = gir
 
-	a := &arena{session: s, participants: []uint64{pid}}
+	a := &arena{participants: []uint64{pid}, autoMatch: autoMatch}
 	mmMu.Lock()
 	s.CodeWord = types.NewString(newArenaCodeLocked())
 	a.session = s
-	mmMu.Unlock()
-	for _, extra := range param.AdditionalParticipants {
+	for _, extra := range additional {
 		if uint64(extra) != pid {
 			a.participants = append(a.participants, uint64(extra))
 		}
 	}
-
-	mmMu.Lock()
 	arenas[gid] = a
 	snap := a.snapshot()
 	everyone := slices.Clone(a.participants)
@@ -293,7 +299,6 @@ func mmCreateMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketI
 	// Smash waits ~10 s for it after creating an arena and gives up otherwise. Sent just
 	// after the RMC response so the client already knows the gathering ID.
 	if notifyAll {
-		joinMsg := string(param.JoinMessage)
 		go func() {
 			time.Sleep(150 * time.Millisecond)
 			for _, p := range everyone {
@@ -303,9 +308,77 @@ func mmCreateMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketI
 		}()
 	}
 
-	logf("SALA", "¡Sala %d (ID %s) creada por %s! modo=%d máx=%d abierta=%v contraseña=%v",
-		gid, string(s.CodeWord), pidString(pid), s.GameMode, s.MaximumParticipants, bool(s.OpenParticipation), bool(s.UserPasswordEnabled))
+	kind := "Sala"
+	if autoMatch {
+		kind = "Quickplay"
+	}
+	logf("SALA", "¡%s %d (ID %s) creada por %s! modo=%d máx=%d abierta=%v contraseña=%v",
+		kind, gid, string(s.CodeWord), pidString(pid), s.GameMode, s.MaximumParticipants, bool(s.OpenParticipation), bool(s.UserPasswordEnabled))
 	return writeSession(ep, snap)
+}
+
+// mmAutoMatchmakeWithParam is MatchmakeExtension 40 (AutoMatchmakeWithParam_Postpone): Smash's
+// Quickplay. It looks for an open Quickplay session with room that matches the requested game
+// mode and joins the caller to it; if none exists, it creates one and the caller becomes the
+// host. Either way it returns a single MatchmakeSession, like methods 38/39.
+func mmAutoMatchmakeWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) ([]byte, uint32) {
+	param := mm_types.NewAutoMatchmakeParam()
+	if err := param.ExtractFrom(streamIn(ep, params)); err != nil {
+		dumpParams("AutoMatchmakeWithParam", params, err)
+		return nil, nex.ResultCodes.Core.InvalidArgument
+	}
+	pid := callerPID(packet)
+	leaveAllArenas(ep, pid, notif_constants.ParticipationEventsEndParticipation)
+
+	if snap, ok := autoJoin(ep, pid, param); ok {
+		return writeSession(ep, snap)
+	}
+	// Nobody waiting with the same mode → become the host of a new Quickplay session.
+	return createArena(ep, pid, param.SourceMatchmakeSession, param.AdditionalParticipants, string(param.JoinMessage), true)
+}
+
+// autoJoin finds an open Quickplay session matching the caller's game mode and joins them.
+// Returns the joined session snapshot and true on success, or false if none matched.
+func autoJoin(ep *nex.PRUDPEndPoint, pid uint64, param mm_types.AutoMatchmakeParam) (mm_types.MatchmakeSession, bool) {
+	wantMode := uint32(param.SourceMatchmakeSession.GameMode)
+
+	mmMu.Lock()
+	defer mmMu.Unlock()
+	gids := make([]uint32, 0, len(arenas))
+	for gid := range arenas {
+		gids = append(gids, gid)
+	}
+	slices.Sort(gids) // oldest first, so players pool into the same session
+	for _, gid := range gids {
+		a := arenas[gid]
+		if !a.autoMatch {
+			continue // only pool into Quickplay sessions, never private Battle Arenas
+		}
+		if !bool(a.session.OpenParticipation) || len(a.participants) >= int(a.session.MaximumParticipants) || slices.Contains(a.participants, pid) {
+			continue
+		}
+		if uint32(a.session.GameMode) != wantMode {
+			continue // keep different rule sets apart
+		}
+
+		old := slices.Clone(a.participants)
+		a.participants = append(a.participants, pid)
+		targets := []uint64{uint64(a.session.OwnerPID)}
+		if notifyAllParticipants(a) {
+			targets = a.participants
+		}
+		msg := string(param.JoinMessage)
+		sendNotification(ep, participationEvent(pid, notif_constants.ParticipationEventsParticipate, gid, pid, msg, len(a.participants)), targets)
+		if a.session.Flags.HasFlag(mm_constants.GatheringFlagNotifyParticipationEventsToAllParticipantsReproducibly) {
+			for _, o := range old {
+				sendNotification(ep, participationEvent(pid, notif_constants.ParticipationEventsParticipate, gid, o, msg, len(a.participants)), []uint64{pid})
+			}
+		}
+		snap := a.snapshot()
+		logf("SALA", "Quickplay: %s emparejado en la sala %d (%d/%d)", pidString(pid), gid, len(a.participants), int(a.session.MaximumParticipants))
+		return snap, true
+	}
+	return mm_types.MatchmakeSession{}, false
 }
 
 func mmJoinMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) ([]byte, uint32) {
@@ -452,6 +525,9 @@ func browseArenas(pid uint64, criteria mm_types.MatchmakeSessionSearchCriteria, 
 	skipped := uint32(0)
 	for _, gid := range gids {
 		a := arenas[gid]
+		if a.autoMatch {
+			continue // Quickplay sessions are matched automatically, not listed
+		}
 		if code != "" && strings.ToUpper(string(a.session.CodeWord)) != code {
 			continue
 		}
