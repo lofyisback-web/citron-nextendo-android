@@ -222,6 +222,32 @@ func attachCatchAll(ep *nex.PRUDPEndPoint, tag string) {
 			nex_globals.Respond(packet, resp)
 			return
 		}
+		// SSBU calls many DataStore (115) and Utility (110) getters during the online bring-up
+		// and soft-locks / reports "unstable network connection" if they come back
+		// NotImplemented. So, for those two protocols, answer every unhandled method with a
+		// minimal valid response — an empty list (count = 0) with SUCCESS — which lets the game
+		// proceed. DataStore method 8 is the one exception: it expects NotFound.
+		if msg.ProtocolID == protoDataStore || msg.ProtocolID == protoUtility {
+			if msg.ProtocolID == protoDataStore && msg.MethodID == 8 {
+				logf("STUB", "%s (%d) método %d → DataStore::NotFound [PID %s]", name, msg.ProtocolID, msg.MethodID, senderPID(packet))
+				resp := nex.NewRMCError(ep, nex.ResultCodes.DataStore.NotFound)
+				resp.ProtocolID = msg.ProtocolID
+				resp.MethodID = msg.MethodID
+				resp.CallID = msg.CallID
+				nex_globals.Respond(packet, resp)
+				return
+			}
+			out := streamOut(ep)
+			types.NewUInt32(0).WriteTo(out) // empty list / count = 0
+			logf("STUB", "%s (%d) método %d → lista vacía (stub) [PID %s]", name, msg.ProtocolID, msg.MethodID, senderPID(packet))
+			resp := nex.NewRMCSuccess(ep, out.Bytes())
+			resp.ProtocolID = msg.ProtocolID
+			resp.MethodID = msg.MethodID
+			resp.CallID = msg.CallID
+			nex_globals.Respond(packet, resp)
+			return
+		}
+
 		errCode, errName := defaultErrorFor(msg.ProtocolID)
 		logf("FALTA", "%s pidió %s (%d) método %d — NO IMPLEMENTADO, respondo %s [PID %s]\n         parámetros (%d bytes): %s",
 			tag, name, msg.ProtocolID, msg.MethodID, errName, senderPID(packet), len(msg.Parameters), hexPreview(msg.Parameters, 256))
@@ -232,6 +258,11 @@ func attachCatchAll(ep *nex.PRUDPEndPoint, tag string) {
 		nex_globals.Respond(packet, resp)
 	})
 }
+
+const (
+	protoDataStore = 115
+	protoUtility   = 110
+)
 
 // defaultErrorFor picks the error returned for unimplemented methods. For DataStore,
 // "not found" (no content for you) is something games are built to handle gracefully,
