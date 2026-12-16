@@ -67,6 +67,7 @@ func init() {
 	add(protoMatchmakeExtension, 41, mmFindMatchmakeSessionByGatheringIDDetail)
 	add(protoMatchmakeExtension, 52, mmBrowseMatchmakeSessionNoHolderNoResultRange)
 	add(protoMatchmakeExtension, 51, mmFindMatchmakeSessionByParticipant)
+	add(protoMatchmakeExtension, 44, mmUpdateMatchmakeSessionPart)
 	add(protoMatchmakeExtension, 55, mmSSBU55)
 	add(protoMatchmakeExtension, 56, mmSSBU56)
 
@@ -557,6 +558,74 @@ func browseArenas(pid uint64, criteria mm_types.MatchmakeSessionSearchCriteria, 
 		logf("SALA", "%s busca salas: %d encontradas", pidString(pid), len(found))
 	}
 	return found
+}
+
+// mmUpdateMatchmakeSessionPart is MatchmakeExtension 44 (UpdateMatchmakeSessionPart): the host
+// updates part of its session (which fields are set is given by ModificationFlag). Smash's
+// Quickplay uses this to finalise the session when a match is made (closing participation,
+// stamping the started time, etc.); without it the host could never close the deal and the
+// joiners ended up stuck at "unstable network connection". Battle Arenas don't rely on it
+// because the host drives the room by hand. Returns nothing.
+func mmUpdateMatchmakeSessionPart(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) ([]byte, uint32) {
+	param := mm_types.NewUpdateMatchmakeSessionParam()
+	if err := param.ExtractFrom(streamIn(ep, params)); err != nil {
+		dumpParams("UpdateMatchmakeSessionPart", params, err)
+		return nil, nex.ResultCodes.Core.InvalidArgument
+	}
+	gid := uint32(param.GID)
+	pid := callerPID(packet)
+
+	mmMu.Lock()
+	defer mmMu.Unlock()
+	a, ok := arenas[gid]
+	if !ok {
+		logf("SALA", "%s actualiza la sala %d, que no existe", pidString(pid), gid)
+		return nil, nex.ResultCodes.RendezVous.SessionVoid
+	}
+
+	f := param.ModificationFlag
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagAttributes) {
+		a.session.Attributes = param.Attributes
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagOpenParticipation) {
+		a.session.OpenParticipation = param.OpenParticipation
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagApplicationBuffer) {
+		a.session.ApplicationBuffer = param.ApplicationBuffer
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagProgressScore) {
+		a.session.ProgressScore = param.ProgressScore
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagMatchmakeParam) {
+		a.session.MatchmakeParam = param.MatchmakeParam
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagStartedTime) {
+		a.session.StartedTime = param.StartedTime
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagUserPassword) {
+		a.session.UserPassword = param.UserPassword
+		a.session.UserPasswordEnabled = types.NewBool(len(param.UserPassword) > 0)
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagGameMode) {
+		a.session.GameMode = param.GameMode
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagDescription) {
+		a.session.Description = param.Description
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagMinParticipants) {
+		a.session.MinimumParticipants = param.MinParticipants
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagMaxParticipants) {
+		a.session.MaximumParticipants = param.MaxParticipants
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagMatchmakeSystemType) {
+		a.session.MatchmakeSystemType = param.MatchmakeSystemType
+	}
+	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagCodeword) {
+		a.session.CodeWord = param.Codeword
+	}
+	logf("SALA", "Sala %d actualizada por %s [%s]", gid, pidString(pid), f.String())
+	return voidOK()
 }
 
 func mmFindMatchmakeSessionByGatheringIDDetail(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) ([]byte, uint32) {
