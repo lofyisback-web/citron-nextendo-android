@@ -10,11 +10,15 @@ import (
 //   [type][external port][external ip][server/local ip]
 // Reference: kinnay/NintendoClients wiki, "NAT Check Server".
 //
-//   type 1, 4, 5, 101, 103 → reply from the same IP and port
-//   type 3, 102            → reply from the same IP but the other port
-//   type 2                 → reply from a different IP and port (needs -secondary-ip;
-//                            without it we stay silent, which makes NEX assume a stricter
-//                            NAT — safe, at worst a few more matches go through the relay)
+// The Switch (Pia) only ever sends test ids 101/102/103 and classifies its NAT by comparing
+// the external port it learns across tests — so every probe must be answered FROM THE SAME
+// IP AND PORT it was sent to, or the reply is filtered / the learned port is wrong and the
+// console computes a garbage NAT type (and Quickplay refuses with "unstable network"). This
+// matches the verified-working nncs responder (checked against the MK8 disassembly). Battle
+// Arenas don't gate on NAT type, which is why the old cross-port reply never broke them.
+//   type 1, 3, 4, 5, 101, 102, 103 → reply from the same IP and port it was sent to
+//   type 2                         → reply from a different IP and port (needs -secondary-ip;
+//                                    the Switch doesn't send it, kept for completeness)
 
 const (
 	natPrimaryPort   = 10025
@@ -126,10 +130,8 @@ func (ns *natSockets) serve(ep natEndpoint) {
 
 		var out *net.UDPConn
 		switch msgType {
-		case 1, 4, 5, 101, 103:
-			out = conn
-		case 3, 102:
-			out = ep.otherPort
+		case 1, 3, 4, 5, 101, 102, 103:
+			out = conn // same IP and port the client sent to (what Pia expects)
 		case 2:
 			out = ep.otherIP // nil without a secondary IP → no reply
 		default:
