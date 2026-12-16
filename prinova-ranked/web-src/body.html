@@ -1,0 +1,221 @@
+<div class="topbar"><div class="topin">
+  <div class="logo">
+    <img class="mk" src="/prinova-mark.png" alt="">
+    <div class="wm"><b>PRINOVA <span>RANKED</span></b><small class="tag">AO: NETPLAY</small></div>
+  </div>
+  <div class="who" id="who"></div>
+</div>
+<div class="nav">
+  <a href="#jugar" id="nav-jugar">Jugar</a>
+  <a href="#clasificacion" id="nav-clasificacion">Clasificación</a>
+  <a href="#como" id="nav-como">Cómo funciona</a>
+  <a href="#equipo" id="nav-equipo" style="display:none">🛡️ Equipo<span class="navct" id="modCount"></span></a>
+</div>
+</div>
+
+<div class="wrap">
+<div class="toast" id="toast"></div>
+
+<!-- ====== SIN SESIÓN ====== -->
+<section class="view" id="v-login">
+  <div class="card login">
+    <img src="/prinova-logo.png" alt="Prinova · AO: Netplay" class="biglogo">
+    <h2>Ranked 1v1</h2>
+    <p class="sub">Te emparejamos con alguien de tu nivel, juegan una Battle Arena normal y tus puntos suben o bajan.</p>
+    <a class="cta discord" href="/auth/login">Entrar con Discord</a>
+    <p class="fine">Solo leemos tu nombre y avatar de Discord. Nada más.</p>
+  </div>
+</section>
+
+<!-- ====== INICIO ====== -->
+<section class="view" id="v-home">
+  <div class="card rankcard">
+    <img class="peak" src="/prinova-mark.png" alt="" aria-hidden="true">
+    <div class="rc-top">
+      <div class="badge" id="me-badge"></div>
+      <div style="min-width:0">
+        <div class="rc-name"><span id="me-name"></span> <button class="pen" id="editName" title="Cambiar nombre">✏️</button></div>
+        <div class="namebox" id="nameBox"><input id="nameInput" maxlength="20"><button class="cta" id="saveName">Guardar</button></div>
+        <div class="rc-div" id="me-div"></div>
+      </div>
+      <div class="rc-elo"><b id="me-elo">0</b><small>PUNTOS</small></div>
+    </div>
+    <div class="bar"><i id="me-bar" style="width:0%"></i></div>
+    <div class="bar-l"><span id="bar-from"></span><span id="bar-to"></span></div>
+    <div class="stats">
+      <div class="stat"><b id="me-w">0</b><small>Victorias</small></div>
+      <div class="stat"><b id="me-l">0</b><small>Derrotas</small></div>
+      <div class="stat"><b id="me-wr">—</b><small>Winrate</small></div>
+    </div>
+    <div class="strk" id="strikeBox"></div>
+    <button class="cta" id="searchBtn">⚔️ &nbsp;BUSCAR PARTIDA RANKED</button>
+    <div class="note">Te emparejamos con alguien de nivel parecido. Juegan en una Battle Arena normal.</div>
+  </div>
+
+  <div class="card mini" id="myDisputes" style="display:none">
+    <h3>Tus disputas</h3>
+    <div id="dispList"></div>
+  </div>
+
+  <div class="card mini">
+    <h3>Top de la temporada</h3>
+    <div id="miniBoard"></div>
+    <button class="cta sec" style="font-size:14px;padding:12px;margin-top:12px" onclick="location.hash='#clasificacion'">Ver clasificación completa</button>
+  </div>
+</section>
+
+<!-- ====== BUSCANDO ====== -->
+<section class="view" id="v-buscando">
+  <div class="card search">
+    <div class="radar"><b>⚔️</b></div>
+    <h2>Buscando rival…</h2>
+    <div class="tol" id="tolTxt"></div>
+    <div class="tim" id="timTxt">0 s</div>
+    <div class="fine" style="margin-top:10px">Deja esta pestaña abierta. Te avisamos con un sonido cuando haya rival.</div>
+    <button class="cta sec" id="cancelBtn" style="max-width:220px;margin:22px auto 0">Cancelar</button>
+  </div>
+</section>
+
+<!-- ====== PARTIDA ====== -->
+<section class="view" id="v-match">
+  <div class="card vs">
+    <div class="vsrow">
+      <div class="fighter"><div class="badge" id="mt-mb"></div><div class="fn" id="mt-mn"></div><div class="fe" id="mt-me"></div></div>
+      <div class="vsmid">VS</div>
+      <div class="fighter"><div class="badge" id="mt-ob"></div><div class="fn" id="mt-on"></div><div class="fe" id="mt-oe"></div></div>
+    </div>
+
+    <!-- host: poner ID -->
+    <div id="mHostArena" class="codebox">
+      <div class="lbl">Tú creas la arena</div>
+      <ol class="steps" style="text-align:left">
+        <li>Abre Smash → <b>Online</b> → <b>Battle Arenas</b> → <b>Crear arena</b>.</li>
+        <li>Pon <b>2 jugadores</b>, sin contraseña, y créala.</li>
+        <li>Escribe aquí el <b>ID de la arena</b> que te sale en pantalla:</li>
+      </ol>
+      <div class="arenain"><input id="arenaInput" maxlength="10" placeholder="Ej.: 7HK2P" autocomplete="off" autocapitalize="characters"><button class="cta" id="arenaBtn">Enviar</button></div>
+    </div>
+    <!-- invitado: esperando -->
+    <div id="mGuestWait" class="codebox">
+      <div class="lbl">Esperando a que <span id="mHostName"></span> cree la arena…</div>
+      <div class="radar small"><b>⏳</b></div>
+      <div class="fine">En cuanto escriba el ID, te aparece aquí.</div>
+    </div>
+    <!-- arena lista -->
+    <div id="mArena" class="codebox">
+      <div class="lbl" id="mArenaLbl">ID de la arena</div>
+      <div class="code" id="mArenaId">—</div>
+      <button class="cta sec mini-btn" id="copyCode">Copiar</button>
+      <div class="fine" id="mArenaHint"></div>
+    </div>
+
+    <div id="mReport">
+      <h3 class="rq">Cuando terminen: ¿cómo quedó?</h3>
+      <div class="wl">
+        <button class="win" id="btnWin">🏆 Gané</button>
+        <button class="lose" id="btnLose">💀 Perdí</button>
+      </div>
+    </div>
+    <div class="conf" id="mWaitRep"><span class="dot"></span><span id="mWaitTxt"></span></div>
+
+    <div class="fine" id="mDeadline" style="margin-top:12px;text-align:center"></div>
+    <button class="cta sec" id="mCancel" style="max-width:240px;margin:14px auto 0">Cancelar partida</button>
+  </div>
+</section>
+
+<!-- ====== RESULTADO ====== -->
+<section class="view" id="v-result">
+  <div class="card res">
+    <div class="em" id="resEm"></div>
+    <h2 id="resTitle"></h2>
+    <div class="delta" id="resDelta"></div>
+    <div class="newelo" id="resSub"></div>
+    <div class="strk on" id="resSanc" style="display:none"></div>
+    <button class="cta" style="max-width:260px;margin:22px auto 0" id="resOk">Continuar</button>
+  </div>
+</section>
+
+<!-- ====== DISPUTA ====== -->
+<section class="view" id="v-dispute">
+  <div class="card dsp">
+    <div><span class="chip" id="dChip"></span></div>
+    <h2 style="margin-top:10px">⚠️ Partida en disputa <small class="mid" id="dId"></small></h2>
+    <div class="sub" id="dSub"></div>
+    <div class="claims">
+      <div class="claim"><small>Tú dijiste</small><b id="dMeClaim"></b></div>
+      <div class="claim"><small><span id="dOpp"></span> dijo</small><b id="dOppClaim"></b></div>
+    </div>
+    <div id="appealForm">
+      <h3 style="margin:22px 0 0;font-size:16px">Apelar con pruebas</h3>
+      <div class="sub" style="margin-top:4px" id="dDeadline"></div>
+      <div class="fld">
+        <label>📸 Captura de la pantalla de resultados (donde se vean los dos nombres)</label>
+        <input type="file" id="evFile" accept="image/png,image/jpeg,image/gif,image/webp">
+        <img class="prev" id="evPrev" alt="Vista previa de la captura">
+      </div>
+      <div class="fld">
+        <label>🎬 Enlace a un clip (YouTube, Twitch, Medal…) — opcional</label>
+        <input type="text" id="evLink" placeholder="https://…" maxlength="400">
+      </div>
+      <div class="fld">
+        <label>📝 ¿Qué pasó?</label>
+        <textarea id="evNote" maxlength="1000" placeholder="Ej.: gané 2-0, en la captura se ve el resultado final…"></textarea>
+      </div>
+      <button class="cta" id="sendAppeal">Enviar apelación al equipo</button>
+    </div>
+    <div class="okmsg" id="appealOk"></div>
+    <button class="cta sec" style="margin-top:12px" id="dBack">Volver</button>
+  </div>
+</section>
+
+<!-- ====== CLASIFICACIÓN ====== -->
+<section class="view" id="v-clasificacion">
+  <div class="card lead">
+    <h3>Clasificación — Temporada 1</h3>
+    <div id="fullBoard"><div class="note">Cargando…</div></div>
+  </div>
+  <div class="divlegend">
+    <span class="dl">🥉 Bronce 0–999</span>
+    <span class="dl">🥈 Plata 1000–1399</span>
+    <span class="dl">🥇 Oro 1400–1799</span>
+    <span class="dl">💎 Diamante 1800–2199</span>
+    <span class="dl">👑 Élite 2200+</span>
+  </div>
+</section>
+
+<!-- ====== CÓMO FUNCIONA ====== -->
+<section class="view" id="v-como">
+  <div style="text-align:center;margin:6px 0 18px"><img src="/prinova-logo.png" alt="Prinova · AO: Netplay" style="width:180px;max-width:60%"></div>
+  <div class="card how">
+    <h2>Cómo funciona</h2>
+    <ol>
+      <li><b>Entras con Discord</b> y empiezas con 1000 puntos.</li>
+      <li><b>Buscas partida.</b> Te emparejamos con alguien de puntuación parecida; si tardamos, abrimos el rango poco a poco.</li>
+      <li><b>Uno de los dos crea la Battle Arena</b> (te decimos quién) y escribe aquí su ID. El otro lo ve al instante y entra.</li>
+      <li><b>Juegan y los dos reportan quién ganó.</b> Si coinciden, los puntos se aplican al momento.</li>
+      <li><b>Si tu rival no reporta en 15 minutos,</b> se acepta tu resultado. Así nadie se libra de perder por desaparecer.</li>
+      <li><b>Si no coinciden, hay disputa:</b> nadie gana ni pierde puntos y cada uno puede apelar con una captura o un clip durante 24 horas. El equipo de Prinova lo revisa y decide. Si nadie apela, se anula.</li>
+      <li><b>Mentir sale caro:</b> a quien el equipo pille mintiendo se le aplica la derrota, −25 puntos extra y un strike. Con 3 strikes, fuera de ranked.</li>
+      <li><b>Si el host no crea la arena en 10 minutos,</b> la partida se cancela sin puntos.</li>
+    </ol>
+    <div class="warn"><b>Consejo:</b> haz siempre captura de la pantalla de resultados al terminar. Es tu mejor prueba si hay disputa.</div>
+  </div>
+</section>
+
+<!-- ====== EQUIPO ====== -->
+<section class="view" id="v-equipo">
+  <div class="modhint">🛡️ <b>Panel del equipo.</b> Solo lo ven los moderadores y admins de Prinova. Mira las pruebas de los dos antes de decidir.</div>
+  <div id="modList"></div>
+  <div class="card lead" id="modDoneWrap" style="display:none">
+    <h3>Resueltas recientemente</h3>
+    <div id="modDone"></div>
+  </div>
+  <div class="card lead" id="adminWrap" style="display:none">
+    <h3>Jugadores (solo admins)</h3>
+    <input id="userFilter" class="filter" placeholder="Buscar por nombre o Discord…">
+    <div id="userList"></div>
+  </div>
+</section>
+
+<footer class="foot">PRINOVA · AO: NETPLAY</footer>
+</div>
