@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ const (
 )
 
 type arena struct {
+	offer        qOffer
 	session      mm_types.MatchmakeSession
 	participants []uint64 // in join order; the first one is the original creator
 	autoMatch    bool     // true for Quickplay sessions (auto-matched, not shown in the arena list)
@@ -289,6 +291,7 @@ func createArena(ep *nex.PRUDPEndPoint, pid uint64, source mm_types.MatchmakeSes
 			a.participants = append(a.participants, uint64(extra))
 		}
 	}
+	qRegister(a, pid, bool(source.SystemPasswordEnabled), time.Now())
 	arenas[gid] = a
 	snap := a.snapshot()
 	everyone := slices.Clone(a.participants)
@@ -414,6 +417,9 @@ func mmJoinMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketInt
 	if bool(a.session.UserPasswordEnabled) && string(param.StrUserPassword) != string(a.session.UserPassword) {
 		return nil, nex.ResultCodes.RendezVous.InvalidPassword
 	}
+	if !a.qAllows(pid, time.Now()) {
+		return nil, nex.ResultCodes.RendezVous.SessionFull
+	}
 	newcomers := []uint64{pid}
 	for _, extra := range param.AdditionalParticipants {
 		if !slices.Contains(a.participants, uint64(extra)) && uint64(extra) != pid {
@@ -422,6 +428,10 @@ func mmJoinMatchmakeSessionWithParam(ep *nex.PRUDPEndPoint, packet nex.PacketInt
 	}
 	if len(a.participants)+len(newcomers) > int(a.session.MaximumParticipants) {
 		return nil, nex.ResultCodes.RendezVous.SessionFull
+	}
+	if a.offer.host != 0 {
+		logf("QPLAY", "39 entrada confirmada sala=%d", gid)
+		a.offer = qOffer{}
 	}
 	old := slices.Clone(a.participants)
 	a.participants = append(a.participants, newcomers...)
@@ -501,6 +511,7 @@ func mmBrowseMatchmakeSessionNoHolderNoResultRange(ep *nex.PRUDPEndPoint, packet
 		offset, length = uint32(criteria.ResultRange.Offset), uint32(criteria.ResultRange.Length)
 	}
 	sessions := browseArenas(callerPID(packet), criteria, offset, length)
+	logf("BUSCA", "52 modo=%q atributos=%v resultados=%d", string(criteria.GameMode), criteria.Attribs, len(sessions))
 	result := types.NewList[mm_types.MatchmakeSession]()
 	result = append(result, sessions...)
 	out := streamOut(ep)
@@ -509,7 +520,11 @@ func mmBrowseMatchmakeSessionNoHolderNoResultRange(ep *nex.PRUDPEndPoint, packet
 }
 
 // browseArenas returns copies of the arenas a player may join that match the criteria.
-// Only the arena ID (codeword) and the "no password" option are honoured for now.
+// By default only the arena ID (codeword) and the "no password" option are honoured, as in
+// v0.14. The game-mode/attribute filter is an experiment behind -strict-search: we don't yet
+// know what Smash's search attributes mean, so it must not change normal searches by default.
+var strictSearch bool
+
 func browseArenas(pid uint64, criteria mm_types.MatchmakeSessionSearchCriteria, offset, length uint32) []mm_types.MatchmakeSession {
 	code := strings.ToUpper(strings.TrimSpace(string(criteria.CodeWord)))
 	if length == 0 || length > 100 {
@@ -526,8 +541,14 @@ func browseArenas(pid uint64, criteria mm_types.MatchmakeSessionSearchCriteria, 
 	skipped := uint32(0)
 	for _, gid := range gids {
 		a := arenas[gid]
+		if a.qActive(time.Now()) && a.offer.host != pid && (code == "" || a.offer.guest != pid) {
+			continue
+		}
 		if a.autoMatch {
 			continue // Quickplay sessions are matched automatically, not listed
+		}
+		if strictSearch && !matchesSearch(a.session, criteria) {
+			continue
 		}
 		if code != "" && strings.ToUpper(string(a.session.CodeWord)) != code {
 			continue
@@ -622,7 +643,9 @@ func mmUpdateMatchmakeSessionPart(ep *nex.PRUDPEndPoint, packet nex.PacketInterf
 		a.session.MatchmakeSystemType = param.MatchmakeSystemType
 	}
 	if f.HasFlag(mm_constants.MatchmakeSessionModificationFlagCodeword) {
-		a.session.CodeWord = param.Codeword
+		if !qCode(strings.TrimSpace(string(param.Codeword))) {
+			a.session.CodeWord = param.Codeword
+		}
 	}
 	logf("SALA", "Sala %d actualizada por %s [%s]", gid, pidString(pid), f.String())
 	return voidOK()
@@ -871,7 +894,7 @@ func newArenaCodeLocked() string {
 			b[i] = arenaCodeChars[int(b[i])%len(arenaCodeChars)]
 		}
 		code := string(b)
-		taken := false
+		taken := qCode(code)
 		for _, a := range arenas {
 			if string(a.session.CodeWord) == code {
 				taken = true
@@ -958,7 +981,13 @@ func mmSSBU56(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) 
 	}
 	criteria := mm_types.NewMatchmakeSessionSearchCriteria()
 	criteria.CodeWord = code
-	sessions := browseArenas(callerPID(packet), criteria, 0, 10)
+	var sessions []mm_types.MatchmakeSession
+	key := strings.ToUpper(strings.TrimSpace(string(code)))
+	if qCode(key) {
+		sessions = qLookup(callerPID(packet), key, time.Now())
+	} else {
+		sessions = browseArenas(callerPID(packet), criteria, 0, 10)
+	}
 	result := types.NewList[mm_types.MatchmakeSession]()
 	result = append(result, sessions...)
 	out := streamOut(ep)
@@ -973,4 +1002,21 @@ func mmFindMatchmakeSessionByParticipant(ep *nex.PRUDPEndPoint, packet nex.Packe
 	out.WriteUInt32LE(0)
 	logf("SALA", "%s busca salas de amigos: 0 (no hay lista de amigos)", pidString(callerPID(packet)))
 	return out.Bytes(), 0
+}
+
+// Apply decimal equality filters. Empty fields and unsupported expressions stay unrestricted.
+func matchesSearch(s mm_types.MatchmakeSession, c mm_types.MatchmakeSessionSearchCriteria) bool {
+	if mode, err := strconv.ParseUint(string(c.GameMode), 10, 32); err == nil && mode != uint64(s.GameMode) {
+		return false
+	}
+	for i, raw := range c.Attribs {
+		if raw == "" {
+			continue
+		}
+		v, err := strconv.ParseUint(string(raw), 10, 32)
+		if err == nil && (i >= len(s.Attributes) || v != uint64(s.Attributes[i])) {
+			return false
+		}
+	}
+	return true
 }

@@ -103,7 +103,9 @@ func startNEX(certFile, keyFile string) {
 		}
 	}
 	scCommon.OnAfterRegister = logURLs
-	scCommon.OnAfterRegisterEx = func(packet nex.PacketInterface, urls types.List[types.StationURL], _ types.DataHolder) { logURLs(packet, urls) }
+	scCommon.OnAfterRegisterEx = func(packet nex.PacketInterface, urls types.List[types.StationURL], _ types.DataHolder) {
+		logURLs(packet, urls)
+	}
 	scCommon.OnAfterReplaceURL = func(packet nex.PacketInterface, target types.StationURL, url types.StationURL) {
 		natf, _ := url.NATFiltering()
 		natm, _ := url.NATMapping()
@@ -119,6 +121,9 @@ func startNEX(certFile, keyFile string) {
 	secureEndpoint.OnConnectionEnded(func(c *nex.PRUDPConnection) {
 		logf("SECURE", "Desconectado PID %s", pidString(uint64(c.PID())))
 		if c.PID() != 0 {
+			mmMu.Lock()
+			qLeave(uint64(c.PID()))
+			mmMu.Unlock()
 			leaveAllArenas(secureEndpoint, uint64(c.PID()), notif_constants.ParticipationEventsDisconnect)
 		}
 	})
@@ -149,6 +154,25 @@ type rawHandler func(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params [
 type methodKey struct {
 	protocol uint16
 	method   uint32
+}
+
+// SSBU Utility 9 returns a structure of three uint32s. Their semantics
+// are undocumented. Zero values are experimental, not measured data.
+func utility9Body(out *nex.ByteStreamOut) []byte {
+	types.Structure{}.WriteHeaderTo(out, 12)
+	for i := 0; i < 3; i++ {
+		out.WriteUInt32LE(0)
+	}
+	return out.Bytes()
+}
+
+// enableUtility9Experimental registers the experimental Utility 9 answer (-utility9-experimental).
+// Without it, Utility 9 falls through to the catch-all and gets the empty-list stub, as in v0.14.
+// Must be called before the server starts.
+func enableUtility9Experimental() {
+	rawHandlers[methodKey{110, 9}] = func(ep *nex.PRUDPEndPoint, packet nex.PacketInterface, params []byte) ([]byte, uint32) {
+		return utility9Body(nex.NewByteStreamOut(ep.LibraryVersions(), ep.ByteStreamSettings())), 0
+	}
 }
 
 var rawHandlers = map[methodKey]rawHandler{
@@ -208,7 +232,11 @@ func attachCatchAll(ep *nex.PRUDPEndPoint, tag string) {
 			return
 		}
 		if h, ok := rawHandlers[methodKey{msg.ProtocolID, msg.MethodID}]; ok {
-			logf(tag, "→ %s (%d) método %d  [PID %s] (parámetros: %s)", name, msg.ProtocolID, msg.MethodID, senderPID(packet), hexPreview(msg.Parameters, 64))
+			if msg.ProtocolID == 110 && msg.MethodID == 9 {
+				logf("UTIL9", "PID %s entrada=%d bytes respuesta=estructura v0 (experimental)", senderPID(packet), len(msg.Parameters))
+			} else {
+				logf(tag, "→ %s (%d) método %d  [PID %s] (parámetros: %s)", name, msg.ProtocolID, msg.MethodID, senderPID(packet), hexPreview(msg.Parameters, 64))
+			}
 			body, code := h(ep, packet, msg.Parameters)
 			var resp *nex.RMCMessage
 			if code != 0 {

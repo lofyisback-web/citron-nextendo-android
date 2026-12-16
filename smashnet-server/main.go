@@ -47,7 +47,15 @@ func main() {
 	flag.BoolVar(&cfg.NoNATCheck, "no-natcheck", false, "no arrancar el servidor de prueba de NAT")
 	flag.BoolVar(&cfg.VerboseRMC, "verbose", false, "registrar el contenido completo de cada llamada")
 	flag.StringVar(&answer55Mode, "prueba-id", "", "prueba: formato de la respuesta al método 55 de Smash (texto, u32, u64, struct-solo, no)")
+	// Experimentos: cada uno con su propio interruptor y todos apagados por defecto, para que
+	// sin opciones el servidor se comporte exactamente como la v0.14.
+	flag.BoolVar(&qEnabled, "qplay-lab", false, "experimento: emparejamiento 1v1 con los IDs especiales QMAKE/QPLAY")
+	flag.BoolVar(&strictSearch, "strict-search", false, "experimento: filtrar las búsquedas de arenas por modo y atributos")
+	utility9 := flag.Bool("utility9-experimental", false, "experimento: responder Utility 9 con una estructura de tres ceros")
 	flag.Parse()
+	if *utility9 {
+		enableUtility9Experimental()
+	}
 
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		fmt.Println("No se pudo crear la carpeta de datos:", err)
@@ -66,6 +74,7 @@ func main() {
 	logf("INFO", "===== SmashNet — Super Smash Bros. Ultimate =====")
 	logf("INFO", "IP pública: %s   puerto NEX: %d   versión NEX: %s", cfg.PublicIP, cfg.NEXPort, cfg.NEXVersion)
 	logf("INFO", "Servidor de juego: g%08x-lp1.s.n.srv.nintendo.net", SmashGameServerID)
+	logf("INFO", "Experimentos: qplay-lab=%v strict-search=%v utility9-experimental=%v", qEnabled, strictSearch, *utility9)
 
 	// Only one server can use the game's port at a time: fail with a clear message instead
 	// of a crash when another copy (or another program) already has it.

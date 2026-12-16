@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"net"
+	"time"
 )
 
 // NAT check server (nncs1/nncs2-lp1.n.n.srv.nintendo.net), UDP ports 10025 (primary) and
@@ -108,6 +110,13 @@ func (ns *natSockets) serve(ep natEndpoint) {
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return // socket closed on purpose (shutdown / tests)
+			}
+			// Transient error: log it and keep serving. The short pause avoids a busy loop if the
+			// error repeats; NAT probes are cheap to retry for the game.
+			logf("NAT", "Error al leer en %s: %v (sigo escuchando)", conn.LocalAddr(), err)
+			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 		if n != 16 {
@@ -143,7 +152,10 @@ func (ns *natSockets) serve(ep natEndpoint) {
 			logf("NAT", "Tipo %d recibido en el puerto %d desde %s: sin respuesta (necesita IP secundaria)", msgType, local.Port, maskIP(ip4))
 			continue
 		}
-		out.WriteToUDP(reply, addr)
+		if _, err := out.WriteToUDP(reply, addr); err != nil {
+			logf("NAT", "Error al responder tipo %d desde %s a %s: %v", msgType, out.LocalAddr(), maskIP(ip4), err)
+			continue
+		}
 		logf("NAT", "Tipo %d recibido en %s desde %s → respondido desde %s", msgType, local, maskIP(ip4), out.LocalAddr())
 	}
 }
